@@ -2,8 +2,14 @@
   "name": "pong",
   "private": true,
   "packageManager": "pnpm@10.30.3",
-  "engines": { "node": ">=22" },
-  "pnpm": { "onlyBuiltDependencies": ["esbuild"] },
+  "engines": {
+    "node": ">=22"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  },
   "scripts": {
     "dev": "pnpm --filter @pong/web dev",
     "build": "pnpm --filter @pong/web build",
@@ -11,5 +17,8 @@
     "typecheck": "pnpm --filter @pong/web exec tsc -b",
     "test": "pnpm --filter @pong/web test",
     "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "4.87.0"
   }
 }

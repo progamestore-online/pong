@@ -77,15 +77,16 @@ export class RoomDO extends DurableObject {
   }
 }
 
-// Multiplayer API only. Static SPA is served from R2 by the host worker.
-
 interface Env {
   ROOM: DurableObjectNamespace;
+  ASSETS: { fetch(request: Request): Promise<Response> };
 }
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
+
+    if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(req);
 
     const corsHeaders: Record<string, string> = {
       'Access-Control-Allow-Origin': req.headers.get('Origin') || '*',

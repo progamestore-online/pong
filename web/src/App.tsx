@@ -79,7 +79,7 @@ export default function App() {
       ctx.fillStyle = '#a77bfa'; ctx.fillRect(0, p1Y, PADDLE_W, PADDLE_H); ctx.fillRect(W - PADDLE_W, p2Y, PADDLE_W, PADDLE_H);
       ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(s.ball.x, s.ball.y, BALL_R, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#a99db8'; ctx.font = '48px Manrope, sans-serif'; ctx.textAlign = 'center'; ctx.fillText(String(s.scores[0]), W / 2 - 60, 60); ctx.fillText(String(s.scores[1]), W / 2 + 60, 60);
-      if (s.winner) { ctx.fillStyle = '#c9afff'; ctx.font = 'bold 36px Manrope, sans-serif'; ctx.fillText((s.winner === 'P1') === s.isP1 ? 'You Win!' : 'You Lose', W / 2, H / 2); }
+      if (s.winner) { ctx.fillStyle = '#c9afff'; ctx.font = 'bold 36px Manrope, sans-serif'; ctx.fillText(role.current === 'spectator' ? (s.winner === 'P1' ? 'Player 1 wins' : 'Player 2 wins') : (s.winner === 'P1') === s.isP1 ? 'You Win!' : 'You Lose', W / 2, H / 2); }
       animId = requestAnimationFrame(tick);
     }
     animId = requestAnimationFrame(tick);

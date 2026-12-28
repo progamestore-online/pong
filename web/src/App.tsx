@@ -6,10 +6,11 @@ import './style.css';
 
 const W = 600, H = 400, PADDLE_H = 80, PADDLE_W = 12, BALL_R = 8, PADDLE_SPEED = 6;
 const WIN_SCORE = 11;
+type Role = 'p1' | 'p2' | 'spectator';
 type ServerMsg =
-  | { type: 'welcome'; peerId: string; peers: string[] }
-  | { type: 'peer_joined' | 'peer_left'; peerId: string }
-  | { type: 'update'; from: string; paddleY?: number; ball?: { x: number; y: number }; scores?: [number, number]; winner?: string };
+  | { type: 'welcome'; peerId: string; peers: string[]; role: Role }
+  | { type: 'peer_joined' | 'peer_left'; peerId: string; role: Role }
+  | { type: 'update'; from: string; role: Role; paddleY?: number; ball?: { x: number; y: number }; scores?: [number, number]; winner?: string };
 type ClientMsg = { type: 'update'; paddleY?: number; ball?: { x: number; y: number }; scores?: [number, number]; winner?: string };
 export const paddleFromPointer = (y: number, top: number, height: number) => Math.max(0, Math.min(H - PADDLE_H, (y - top) / height * H - PADDLE_H / 2));
 
@@ -20,16 +21,17 @@ export default function App() {
   const [copied, setCopied] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const self = useRef('');
+  const role = useRef<Role>('spectator');
   const peersRef = useRef<string[]>([]);
   const stateRef = useRef({ myPaddle: 160, opPaddle: 160, ball: { x: 300, y: 200 }, ballV: { x: 4, y: 3 }, scores: [0, 0] as [number, number], isP1: false, keysDown: new Set<string>(), winner: '' });
-  const updatePeers = (list: string[]) => { peersRef.current = list; setPeers(list); stateRef.current.isP1 = list[0] === self.current; };
+  const updatePeers = (list: string[]) => { peersRef.current = list; setPeers(list); stateRef.current.isP1 = role.current === 'p1'; };
   const room = useRoomConnection<ServerMsg, ClientMsg>(roomId, msg => {
-    if (msg.type === 'welcome') { self.current = msg.peerId; updatePeers(msg.peers); }
-    else if (msg.type === 'peer_joined') updatePeers([...peersRef.current.filter(id => id !== msg.peerId), msg.peerId]);
-    else if (msg.type === 'peer_left') updatePeers(peersRef.current.filter(id => id !== msg.peerId));
+    if (msg.type === 'welcome') { self.current = msg.peerId; role.current = msg.role; updatePeers(msg.peers); }
+    else if (msg.type === 'peer_joined' && msg.role !== 'spectator') updatePeers([...peersRef.current.filter(id => id !== msg.peerId), msg.peerId]);
+    else if (msg.type === 'peer_left' && msg.role !== 'spectator') updatePeers(peersRef.current.filter(id => id !== msg.peerId));
     else if (msg.type === 'update') {
       const s = stateRef.current;
-      if (msg.paddleY !== undefined) s.opPaddle = msg.paddleY;
+      if (msg.paddleY !== undefined) { if (role.current === 'spectator') { if (msg.role === 'p1') s.opPaddle = msg.paddleY; else s.myPaddle = msg.paddleY; } else s.opPaddle = msg.paddleY; }
       if (msg.ball) s.ball = msg.ball;
       if (msg.scores) s.scores = msg.scores;
       if (msg.winner) s.winner = msg.winner;
@@ -48,8 +50,8 @@ export default function App() {
     window.addEventListener('keydown', keyDown); window.addEventListener('keyup', keyUp); window.addEventListener('blur', clearKeys);
     function tick() {
       if (!ctx) return;
-      if (s.keysDown.has('ArrowUp') || s.keysDown.has('w')) s.myPaddle = Math.max(0, s.myPaddle - PADDLE_SPEED);
-      if (s.keysDown.has('ArrowDown') || s.keysDown.has('s')) s.myPaddle = Math.min(H - PADDLE_H, s.myPaddle + PADDLE_SPEED);
+      if (role.current !== 'spectator' && (s.keysDown.has('ArrowUp') || s.keysDown.has('w'))) s.myPaddle = Math.max(0, s.myPaddle - PADDLE_SPEED);
+      if (role.current !== 'spectator' && (s.keysDown.has('ArrowDown') || s.keysDown.has('s'))) s.myPaddle = Math.min(H - PADDLE_H, s.myPaddle + PADDLE_SPEED);
       if (s.isP1 && peersRef.current.length === 2 && !s.winner) {
         s.ball.x += s.ballV.x; s.ball.y += s.ballV.y;
         if (s.ball.y <= BALL_R || s.ball.y >= H - BALL_R) s.ballV.y = -s.ballV.y;
@@ -60,7 +62,7 @@ export default function App() {
         if (s.scores[0] >= WIN_SCORE) s.winner = 'P1';
         if (s.scores[1] >= WIN_SCORE) s.winner = 'P2';
       }
-      if (++sendTimer >= 3) {
+      if (++sendTimer >= 3 && role.current !== 'spectator') {
         sendTimer = 0;
         const msg: ClientMsg = { type: 'update', paddleY: s.myPaddle };
         if (s.isP1) { msg.ball = s.ball; msg.scores = s.scores; if (s.winner) msg.winner = s.winner; }
@@ -80,7 +82,7 @@ export default function App() {
   }, [roomId, send]);
   const join = (id: string) => { setError(''); history.replaceState(null, '', `?room=${encodeURIComponent(id)}`); setRoomId(id); };
   const create = async () => { try { const response = await fetch('/api/rooms/new', { method: 'POST' }); if (!response.ok) throw new Error(); const data = await response.json(); if (!data.roomId) throw new Error(); join(data.roomId); } catch { setError('Could not create a room. Please try again.'); } };
-  const move = (e: PointerEvent<HTMLCanvasElement>) => { if (e.buttons || e.pointerType === 'touch') { const rect = e.currentTarget.getBoundingClientRect(); stateRef.current.myPaddle = paddleFromPointer(e.clientY, rect.top, rect.height); } };
+  const move = (e: PointerEvent<HTMLCanvasElement>) => { if (role.current !== 'spectator' && (e.buttons || e.pointerType === 'touch')) { const rect = e.currentTarget.getBoundingClientRect(); stateRef.current.myPaddle = paddleFromPointer(e.clientY, rect.top, rect.height); } };
   const copy = async () => { try { await navigator.clipboard.writeText(`${location.origin}${location.pathname}?room=${encodeURIComponent(roomId!)}`); setCopied(true); } catch { setError('Could not copy the link. Copy the address from your browser instead.'); } };
   const label = status === 'connected' ? 'Connected' : status === 'connecting' || status === 'idle' ? 'Connecting…' : status === 'reconnecting' ? 'Reconnecting…' : 'Disconnected — retrying shortly';
   return <GameShell topbar={<GameTopbar title="Pong" actions={<GameAuth />} />}>

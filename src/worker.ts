@@ -14,6 +14,7 @@ function randomId(): string {
 interface Peer {
   ws: WebSocket;
   id: string;
+  role: 'p1' | 'p2' | 'spectator';
 }
 
 export class RoomDO extends DurableObject {
@@ -30,15 +31,17 @@ export class RoomDO extends DurableObject {
     server.accept();
 
     const peerId = `p${this.nextPeerId++}`;
-    this.peers.push({ ws: server, id: peerId });
+    const role = !this.peers.some(p => p.role === 'p1') ? 'p1' : !this.peers.some(p => p.role === 'p2') ? 'p2' : 'spectator';
+    this.peers.push({ ws: server, id: peerId, role });
 
     this.send(server, {
       type: 'welcome',
       peerId,
-      peers: this.peers.map((p) => p.id),
+      role,
+      peers: this.peers.filter(p => p.role !== 'spectator').map(p => p.id),
     });
 
-    this.broadcast({ type: 'peer_joined', peerId }, server);
+    this.broadcast({ type: 'peer_joined', peerId, role }, server);
 
     server.addEventListener('message', (e) => {
       let msg: Record<string, unknown>;
@@ -47,7 +50,7 @@ export class RoomDO extends DurableObject {
       } catch {
         return;
       }
-      this.broadcast({ ...msg, from: peerId }, server);
+      if (role !== 'spectator' && msg.type === 'update') this.broadcast({ ...msg, from: peerId, role }, server);
     });
 
     server.addEventListener('close', () => this.removePeer(server));
@@ -60,7 +63,7 @@ export class RoomDO extends DurableObject {
     const peer = this.peers.find((p) => p.ws === ws);
     this.peers = this.peers.filter((p) => p.ws !== ws);
     if (peer) {
-      this.broadcast({ type: 'peer_left', peerId: peer.id });
+      this.broadcast({ type: 'peer_left', peerId: peer.id, role: peer.role });
     }
   }
 

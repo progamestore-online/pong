@@ -40,6 +40,7 @@ export class RoomDO extends DurableObject {
         return;
       }
       const peer = this.peers.find(p => p.ws === server);
+      if (peer && peer.role !== 'spectator' && msg.type === 'play_again') { this.resetMatch(); return; }
       if (peer && peer.role !== 'spectator' && msg.type === 'update') {
         const update = { type: 'update', from: peer.id, role: peer.role, ...('paddleY' in msg ? { paddleY: msg.paddleY } : {}), ...(peer.role === 'p1' && 'ball' in msg ? { ball: msg.ball } : {}), ...(peer.role === 'p1' && 'scores' in msg ? { scores: msg.scores } : {}), ...(peer.role === 'p1' && 'winner' in msg ? { winner: msg.winner } : {}) };
         if (peer.role === 'p1') this.match = update;
@@ -61,6 +62,7 @@ export class RoomDO extends DurableObject {
     const role = returning ?? (['p1', 'p2'] as const).find(r => !live.has(r) && (!this.seats[r] || (this.seats[r].disconnectedAt !== null && Date.now() - this.seats[r].disconnectedAt! >= 60000))) ?? 'spectator';
     let seatToken: string | undefined, replacedPeerId: string | undefined;
     if (role !== 'spectator') {
+      if (!returning && this.seats[role]) this.resetMatch();
       seatToken = returning ? token : Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, '0')).join('');
       const digest = await hashToken(seatToken!);
       if (isClosed()) return;
@@ -74,6 +76,11 @@ export class RoomDO extends DurableObject {
     this.send(ws, { type: 'welcome', peerId, role, peers: this.peers.filter(p => p.role !== 'spectator').map(p => p.id), ...(seatToken ? { seatToken } : {}) });
     if (this.match) this.send(ws, this.match);
     this.broadcast({ type: 'peer_joined', peerId, role, ...(replacedPeerId ? { replacedPeerId } : {}) }, ws);
+  }
+
+  resetMatch(): void {
+    this.match = { type: 'update', role: 'p1', ball: { x: 300, y: 200 }, scores: [0, 0] };
+    this.broadcast({ type: 'reset' });
   }
 
   removePeer(ws: WebSocket): void {

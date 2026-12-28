@@ -74,3 +74,14 @@ it('returns a dropped player to their seat and does not expose their token', asy
   expect(JSON.stringify(b[0].messages)).not.toContain(token);
   expect(JSON.stringify(visitor[0].messages)).not.toContain(token);
 });
+
+it('resets the match for everyone when a player requests a rematch', async () => {
+  vi.stubGlobal('WebSocketPair', Pair);
+  const NativeResponse = Response;
+  vi.stubGlobal('Response', class extends NativeResponse { constructor(body: BodyInit | null, init: ResponseInit) { super(body, { ...init, status: 200 }); } });
+  const room = new RoomDO(); const a = await connect(room), b = await connect(room), c = await connect(room);
+  a[1].message({ type: 'update', scores: [11, 2], winner: 'P1' });
+  b[1].message({ type: 'play_again' });
+  for (const socket of [a, b, c]) expect(socket[0].messages).toContainEqual(expect.objectContaining({ type: 'reset' }));
+  expect(room.match).toEqual(expect.objectContaining({ scores: [0, 0] }));
+});

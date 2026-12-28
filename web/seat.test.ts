@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-vi.mock('cloudflare:workers', () => ({ DurableObject: class {} }));
+vi.mock('cloudflare:workers', () => ({ DurableObject: class { ctx: any; constructor(ctx?: any) { this.ctx = ctx ?? { storage: { get: async () => undefined, put: async () => {} }, blockConcurrencyWhile: (fn: any) => fn() }; } } }));
 import { RoomDO } from '../src/worker';
 class Socket extends EventTarget {
   peer!: Socket; messages: any[] = [];
@@ -84,4 +84,23 @@ it('resets the match for everyone when a player requests a rematch', async () =>
   b[1].message({ type: 'play_again' });
   for (const socket of [a, b, c]) expect(socket[0].messages).toContainEqual(expect.objectContaining({ type: 'reset' }));
   expect(room.match).toEqual(expect.objectContaining({ scores: [0, 0] }));
+});
+
+it('restores scores and reserves connected seats after a room restart', async () => {
+  vi.stubGlobal('WebSocketPair', Pair);
+  const NativeResponse = Response;
+  vi.stubGlobal('Response', class extends NativeResponse { constructor(body: BodyInit | null, init: ResponseInit) { super(body, { ...init, status: 200 }); } });
+  const data = new Map<string, any>();
+  const ctx = { storage: { get: async (key: string) => structuredClone(data.get(key)), put: async (key: string, value: any) => { data.set(key, structuredClone(value)); } }, blockConcurrencyWhile: (fn: () => Promise<void>) => fn() };
+  const room = new RoomDO(ctx as never, {} as never); const a = await connect(room); await connect(room);
+  const token = a[0].messages.find(m => m.type === 'welcome').seatToken;
+  a[1].message({ type: 'update', scores: [11, 2], winner: 'P1' });
+  await vi.waitFor(() => expect(data.size).toBeGreaterThan(0));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const restarted = new RoomDO(ctx as never, {} as never);
+  const visitor = await connect(restarted);
+  expect(visitor[0].messages.find(m => m.type === 'welcome').role).toBe('spectator');
+  const returned = await connect(restarted, token);
+  expect(returned[0].messages.find(m => m.type === 'welcome').role).toBe('p1');
+  expect(returned[0].messages).toContainEqual(expect.objectContaining({ scores: [11, 2], winner: 'P1' }));
 });

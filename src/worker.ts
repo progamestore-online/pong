@@ -23,8 +23,29 @@ export class RoomDO extends DurableObject {
   seats: Record<string, { hash: string; disconnectedAt: number | null }> = {};
   joining: Promise<void> = Promise.resolve();
   match: Record<string, unknown> | undefined;
+  ready: Promise<void>;
+  writes: Promise<void> = Promise.resolve();
+
+  constructor(ctx: DurableObjectState, env: unknown) {
+    super(ctx, env);
+    ctx = this.ctx;
+    this.ready = ctx.blockConcurrencyWhile(async () => {
+      const saved = await ctx.storage.get<{ seats: typeof this.seats; match?: Record<string, unknown> }>('room');
+      if (saved) {
+        this.seats = saved.seats;
+        for (const seat of Object.values(this.seats)) if (seat.disconnectedAt === null) seat.disconnectedAt = Date.now();
+        this.match = saved.match;
+        await ctx.storage.put('room', { seats: this.seats, match: this.match });
+      }
+    });
+  }
+  persist(): void {
+    const snapshot = structuredClone({ seats: this.seats, match: this.match && { type: 'update', role: 'p1', scores: this.match.scores, winner: this.match.winner } });
+    this.writes = this.writes.then(() => this.ctx.storage.put('room', snapshot));
+  }
 
   async fetch(req: Request): Promise<Response> {
+    await this.ready;
     if (req.headers.get('Upgrade') !== 'websocket') return new Response('Expected websocket', { status: 426 });
     const pair = new WebSocketPair();
     const [client, server] = pair;
@@ -43,7 +64,11 @@ export class RoomDO extends DurableObject {
       if (peer && peer.role !== 'spectator' && msg.type === 'play_again') { this.resetMatch(); return; }
       if (peer && peer.role !== 'spectator' && msg.type === 'update') {
         const update = { type: 'update', from: peer.id, role: peer.role, ...('paddleY' in msg ? { paddleY: msg.paddleY } : {}), ...(peer.role === 'p1' && 'ball' in msg ? { ball: msg.ball } : {}), ...(peer.role === 'p1' && 'scores' in msg ? { scores: msg.scores } : {}), ...(peer.role === 'p1' && 'winner' in msg ? { winner: msg.winner } : {}) };
-        if (peer.role === 'p1') this.match = update;
+        if (peer.role === 'p1') {
+          const previous = JSON.stringify([this.match?.scores, this.match?.winner]);
+          this.match = { ...this.match, ...update };
+          if (previous !== JSON.stringify([this.match.scores, this.match.winner])) this.persist();
+        }
         this.broadcast(update, server);
       }
     });
@@ -69,6 +94,7 @@ export class RoomDO extends DurableObject {
       const old = this.peers.find(p => p.role === role);
       if (old) { replacedPeerId = old.id; this.peers = this.peers.filter(p => p !== old); try { old.ws.close(4001, 'replaced'); } catch { /* closed */ } }
       this.seats[role] = { hash: digest, disconnectedAt: null };
+      this.persist();
     }
     if (isClosed()) return;
     const peerId = `p${this.nextPeerId++}`;
@@ -80,6 +106,7 @@ export class RoomDO extends DurableObject {
 
   resetMatch(): void {
     this.match = { type: 'update', role: 'p1', ball: { x: 300, y: 200 }, scores: [0, 0] };
+    this.persist();
     this.broadcast({ type: 'reset' });
   }
 
@@ -87,7 +114,7 @@ export class RoomDO extends DurableObject {
     const peer = this.peers.find(p => p.ws === ws);
     this.peers = this.peers.filter(p => p.ws !== ws);
     if (peer) {
-      if (peer.role !== 'spectator' && this.seats[peer.role]) this.seats[peer.role].disconnectedAt = Date.now();
+      if (peer.role !== 'spectator' && this.seats[peer.role]) { this.seats[peer.role].disconnectedAt = Date.now(); this.persist(); }
       this.broadcast({ type: 'peer_left', peerId: peer.id, role: peer.role });
     }
   }

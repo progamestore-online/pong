@@ -23,7 +23,7 @@ export function useRoomConnection<TServer, TClient>(roomId: string | null, onMes
       try { ws = new WebSocket(`${window.location.origin.replace(/^http/, 'ws')}/api/rooms/${encodeURIComponent(roomId)}/ws`); }
       catch { retry(); return; }
       socket.current = ws;
-      ws.addEventListener('open', () => { if (!stopped) { delay = 1000; setStatus('connected'); } });
+      ws.addEventListener('open', () => { if (!stopped) { delay = 1000; setStatus('connected'); ws.send(JSON.stringify({ type: 'join' })); } });
       ws.addEventListener('message', event => {
         if (stopped) return;
         try { messageRef.current(JSON.parse(event.data) as TServer); } catch { /* Ignore malformed messages. */ }

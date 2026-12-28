@@ -63,3 +63,15 @@ it('does not reconnect when the socket is replaced', () => {
   act(() => vi.advanceTimersByTime(30000));
   expect(FakeSocket.instances).toHaveLength(1);
 });
+
+it('takes a replaced seat back using its saved token', () => {
+  sessionStorage.setItem('pong-seat:abc12345', 'saved-token');
+  const { result } = renderHook(() => useRoomConnection('abc12345', vi.fn(), vi.fn()));
+  act(() => FakeSocket.instances[0].open());
+  act(() => FakeSocket.instances[0].dispatchEvent(new CloseEvent('close', { code: 4001 })));
+  act(() => result.current.takeSeatBack());
+  expect(FakeSocket.instances).toHaveLength(2);
+  act(() => FakeSocket.instances[1].open());
+  expect(FakeSocket.instances[1].send).toHaveBeenCalledWith(JSON.stringify({ type: 'join', seatToken: 'saved-token' }));
+  sessionStorage.clear();
+});

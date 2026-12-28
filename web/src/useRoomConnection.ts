@@ -6,6 +6,7 @@ export type ConnectionStatus = 'idle' | 'connecting' | 'connected' | 'disconnect
 export function useRoomConnection<TServer, TClient>(roomId: string | null, onMessage: (message: TServer) => void, onDisconnect: () => void) {
   const [status, setStatus] = useState<ConnectionStatus>('idle');
   const socket = useRef<WebSocket | null>(null);
+  const reconnect = useRef<() => void>(() => {});
   const messageRef = useRef(onMessage);
   const disconnectRef = useRef(onDisconnect);
   messageRef.current = onMessage;
@@ -39,11 +40,13 @@ export function useRoomConnection<TServer, TClient>(roomId: string | null, onMes
       timer = setTimeout(connect, delay);
       delay = Math.min(delay * 2, 30000);
     };
+    reconnect.current = connect;
     connect();
-    return () => { stopped = true; clearTimeout(timer); socket.current?.close(1000); socket.current = null; };
+    return () => { reconnect.current = () => {}; stopped = true; clearTimeout(timer); socket.current?.close(1000); socket.current = null; };
   }, [roomId]);
   const send = useCallback((message: TClient) => {
     if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify(message));
   }, []);
-  return { status, send };
+  const takeSeatBack = useCallback(() => { if (status === 'replaced') reconnect.current(); }, [status]);
+  return { status, send, takeSeatBack };
 }

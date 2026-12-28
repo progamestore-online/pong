@@ -104,3 +104,15 @@ it('restores scores and reserves connected seats after a room restart', async ()
   expect(returned[0].messages.find(m => m.type === 'welcome').role).toBe('p1');
   expect(returned[0].messages).toContainEqual(expect.objectContaining({ scores: [11, 2], winner: 'P1' }));
 });
+
+it('drops invalid game values while relaying valid fields', async () => {
+  vi.stubGlobal('WebSocketPair', Pair);
+  const NativeResponse = Response;
+  vi.stubGlobal('Response', class extends NativeResponse { constructor(body: BodyInit | null, init: ResponseInit) { super(body, { ...init, status: 200 }); } });
+  const room = new RoomDO(); const a = await connect(room), b = await connect(room);
+  a[1].message({ type: 'update', paddleY: 321, ball: { x: 'bad', y: 1 }, scores: [12, 1], winner: 'P3' });
+  const invalid = b[0].messages.at(-1);
+  expect(invalid).not.toHaveProperty('paddleY'); expect(invalid).not.toHaveProperty('ball'); expect(invalid).not.toHaveProperty('scores'); expect(invalid).not.toHaveProperty('winner');
+  a[1].message({ type: 'update', paddleY: 320, ball: { x: -1, y: 2 }, scores: [11, 0], winner: 'P1' });
+  expect(b[0].messages.at(-1)).toEqual(expect.objectContaining({ paddleY: 320, ball: { x: -1, y: 2 }, scores: [11, 0], winner: 'P1' }));
+});

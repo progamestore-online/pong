@@ -63,7 +63,13 @@ export class RoomDO extends DurableObject {
       const peer = this.peers.find(p => p.ws === server);
       if (peer && peer.role !== 'spectator' && msg.type === 'play_again') { this.resetMatch(); return; }
       if (peer && peer.role !== 'spectator' && msg.type === 'update') {
-        const update = { type: 'update', from: peer.id, role: peer.role, ...('paddleY' in msg ? { paddleY: msg.paddleY } : {}), ...(peer.role === 'p1' && 'ball' in msg ? { ball: msg.ball } : {}), ...(peer.role === 'p1' && 'scores' in msg ? { scores: msg.scores } : {}), ...(peer.role === 'p1' && 'winner' in msg ? { winner: msg.winner } : {}) };
+        const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+        const ball = msg.ball as Record<string, unknown> | null;
+        const update = { type: 'update', from: peer.id, role: peer.role,
+          ...(finite(msg.paddleY) && msg.paddleY >= 0 && msg.paddleY <= 320 ? { paddleY: msg.paddleY } : {}),
+          ...(peer.role === 'p1' && ball && typeof ball === 'object' && finite(ball.x) && finite(ball.y) ? { ball: { x: ball.x, y: ball.y } } : {}),
+          ...(peer.role === 'p1' && Array.isArray(msg.scores) && msg.scores.length === 2 && msg.scores.every(v => Number.isInteger(v) && v >= 0 && v <= 11) ? { scores: msg.scores } : {}),
+          ...(peer.role === 'p1' && (msg.winner === 'P1' || msg.winner === 'P2') ? { winner: msg.winner } : {}) };
         if (peer.role === 'p1') {
           const previous = JSON.stringify([this.match?.scores, this.match?.winner]);
           this.match = { ...this.match, ...update };

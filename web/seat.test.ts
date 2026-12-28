@@ -5,7 +5,7 @@ class Socket extends EventTarget {
   peer!: Socket; messages: any[] = [];
   accept() {} send(data: string) { this.peer.messages.push(JSON.parse(data)); }
   message(data: unknown) { this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(data) })); }
-  close() { this.dispatchEvent(new Event('close')); }
+  close(_code?: number, _reason?: string) { this.dispatchEvent(new Event('close')); }
 }
 const pairs: Pair[] = [];
 class Pair { 0 = new Socket(); 1 = new Socket(); *[Symbol.iterator]() { yield this[0]; yield this[1]; } constructor() { this[0].peer = this[1]; this[1].peer = this[0]; pairs.push(this); } }
@@ -42,4 +42,35 @@ it('reserves a dropped seat for 60 seconds and then issues a new token', async (
   expect(next[0].messages.find(m => m.type === 'welcome').role).toBe('p1');
   expect(next[0].messages.find(m => m.type === 'welcome').seatToken).not.toBe(token);
   now.mockRestore();
+});
+
+it('reclaims the original seat and replaces a still-open socket', async () => {
+  vi.stubGlobal('WebSocketPair', Pair);
+  const NativeResponse = Response;
+  vi.stubGlobal('Response', class extends NativeResponse { constructor(body: BodyInit | null, init: ResponseInit) { super(body, { ...init, status: 200 }); } });
+  const room = new RoomDO(); const a = await connect(room); const b = await connect(room);
+  const token = a[0].messages.find(m => m.type === 'welcome').seatToken;
+  const close = vi.spyOn(a[1], 'close');
+  const returned = await connect(room, token);
+  expect(returned[0].messages.find(m => m.type === 'welcome').role).toBe('p1');
+  expect(close).toHaveBeenCalledWith(4001, 'replaced');
+  expect(b[0].messages.filter(m => m.type === 'peer_left')).toHaveLength(0);
+  a[1].dispatchEvent(new Event('close'));
+  expect(b[0].messages.filter(m => m.type === 'peer_left')).toHaveLength(0);
+});
+
+it('returns a dropped player to their seat and does not expose their token', async () => {
+  vi.stubGlobal('WebSocketPair', Pair);
+  const NativeResponse = Response;
+  vi.stubGlobal('Response', class extends NativeResponse { constructor(body: BodyInit | null, init: ResponseInit) { super(body, { ...init, status: 200 }); } });
+  const room = new RoomDO(); const a = await connect(room); const b = await connect(room);
+  const token = a[0].messages.find(m => m.type === 'welcome').seatToken;
+  a[1].message({ type: 'update', scores: [3, 2] }); a[1].close();
+  const visitor = await connect(room);
+  expect(visitor[0].messages.find(m => m.type === 'welcome').role).toBe('spectator');
+  const returned = await connect(room, token);
+  expect(returned[0].messages.find(m => m.type === 'welcome').role).toBe('p1');
+  expect(returned[0].messages).toContainEqual(expect.objectContaining({ type: 'update', scores: [3, 2] }));
+  expect(JSON.stringify(b[0].messages)).not.toContain(token);
+  expect(JSON.stringify(visitor[0].messages)).not.toContain(token);
 });

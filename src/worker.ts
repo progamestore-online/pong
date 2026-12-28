@@ -22,6 +22,7 @@ export class RoomDO extends DurableObject {
   nextPeerId = 1;
   seats: Record<string, { hash: string; disconnectedAt: number | null }> = {};
   joining: Promise<void> = Promise.resolve();
+  match: Record<string, unknown> | undefined;
 
   async fetch(req: Request): Promise<Response> {
     if (req.headers.get('Upgrade') !== 'websocket') return new Response('Expected websocket', { status: 426 });
@@ -39,7 +40,11 @@ export class RoomDO extends DurableObject {
         return;
       }
       const peer = this.peers.find(p => p.ws === server);
-      if (peer && peer.role !== 'spectator' && msg.type === 'update') this.broadcast({ ...msg, from: peer.id, role: peer.role }, server);
+      if (peer && peer.role !== 'spectator' && msg.type === 'update') {
+        const update = { type: 'update', from: peer.id, role: peer.role, ...('paddleY' in msg ? { paddleY: msg.paddleY } : {}), ...(peer.role === 'p1' && 'ball' in msg ? { ball: msg.ball } : {}), ...(peer.role === 'p1' && 'scores' in msg ? { scores: msg.scores } : {}), ...(peer.role === 'p1' && 'winner' in msg ? { winner: msg.winner } : {}) };
+        if (peer.role === 'p1') this.match = update;
+        this.broadcast(update, server);
+      }
     });
     const remove = () => { closed = true; this.removePeer(server); };
     server.addEventListener('close', remove);
@@ -49,19 +54,26 @@ export class RoomDO extends DurableObject {
 
   async join(ws: WebSocket, token: string | undefined, isClosed: () => boolean): Promise<void> {
     const live = new Set(this.peers.map(p => p.role));
-    const role = (['p1', 'p2'] as const).find(r => !live.has(r) && (!this.seats[r] || (this.seats[r].disconnectedAt !== null && Date.now() - this.seats[r].disconnectedAt! >= 60000))) ?? 'spectator';
-    let seatToken: string | undefined;
+    const hashToken = async (value: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))), b => b.toString(16).padStart(2, '0')).join('');
+    const hash = token && /^[0-9a-f]{64}$/.test(token) ? await hashToken(token) : undefined;
+    if (isClosed()) return;
+    const returning = (['p1', 'p2'] as const).find(r => hash !== undefined && this.seats[r]?.hash === hash && (this.seats[r].disconnectedAt === null || Date.now() - this.seats[r].disconnectedAt! < 60000));
+    const role = returning ?? (['p1', 'p2'] as const).find(r => !live.has(r) && (!this.seats[r] || (this.seats[r].disconnectedAt !== null && Date.now() - this.seats[r].disconnectedAt! >= 60000))) ?? 'spectator';
+    let seatToken: string | undefined, replacedPeerId: string | undefined;
     if (role !== 'spectator') {
-      seatToken = Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, '0')).join('');
-      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(seatToken));
+      seatToken = returning ? token : Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, '0')).join('');
+      const digest = await hashToken(seatToken!);
       if (isClosed()) return;
-      this.seats[role] = { hash: Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join(''), disconnectedAt: null };
+      const old = this.peers.find(p => p.role === role);
+      if (old) { replacedPeerId = old.id; this.peers = this.peers.filter(p => p !== old); try { old.ws.close(4001, 'replaced'); } catch { /* closed */ } }
+      this.seats[role] = { hash: digest, disconnectedAt: null };
     }
     if (isClosed()) return;
     const peerId = `p${this.nextPeerId++}`;
     this.peers.push({ ws, id: peerId, role });
     this.send(ws, { type: 'welcome', peerId, role, peers: this.peers.filter(p => p.role !== 'spectator').map(p => p.id), ...(seatToken ? { seatToken } : {}) });
-    this.broadcast({ type: 'peer_joined', peerId, role }, ws);
+    if (this.match) this.send(ws, this.match);
+    this.broadcast({ type: 'peer_joined', peerId, role, ...(replacedPeerId ? { replacedPeerId } : {}) }, ws);
   }
 
   removePeer(ws: WebSocket): void {

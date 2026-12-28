@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-export type ConnectionStatus = 'idle' | 'connecting' | 'connected' | 'disconnected' | 'reconnecting';
+export type ConnectionStatus = 'idle' | 'connecting' | 'connected' | 'disconnected' | 'reconnecting' | 'replaced';
 
 // Adapted from chess's useRoomConnection at 368e823.
 export function useRoomConnection<TServer, TClient>(roomId: string | null, onMessage: (message: TServer) => void, onDisconnect: () => void) {
@@ -16,6 +16,9 @@ export function useRoomConnection<TServer, TClient>(roomId: string | null, onMes
     let timer: ReturnType<typeof setTimeout> | undefined;
     let delay = 1000;
     let attempts = 0;
+    const storageKey = `pong-seat:${roomId}`;
+    let seatToken: string | null = null;
+    try { seatToken = sessionStorage.getItem(storageKey); } catch { /* Keep token in memory. */ }
     const connect = () => {
       if (stopped) return;
       setStatus(attempts++ ? 'reconnecting' : 'connecting');
@@ -23,13 +26,13 @@ export function useRoomConnection<TServer, TClient>(roomId: string | null, onMes
       try { ws = new WebSocket(`${window.location.origin.replace(/^http/, 'ws')}/api/rooms/${encodeURIComponent(roomId)}/ws`); }
       catch { retry(); return; }
       socket.current = ws;
-      ws.addEventListener('open', () => { if (!stopped) { delay = 1000; setStatus('connected'); ws.send(JSON.stringify({ type: 'join' })); } });
+      ws.addEventListener('open', () => { if (!stopped) { delay = 1000; setStatus('connected'); ws.send(JSON.stringify({ type: 'join', ...(seatToken ? { seatToken } : {}) })); } });
       ws.addEventListener('message', event => {
         if (stopped) return;
-        try { messageRef.current(JSON.parse(event.data) as TServer); } catch { /* Ignore malformed messages. */ }
+        try { const message = JSON.parse(event.data) as TServer & { type?: string; seatToken?: string }; if (message.type === 'welcome' && typeof message.seatToken === 'string') { seatToken = message.seatToken; try { sessionStorage.setItem(storageKey, seatToken); } catch { /* Keep token in memory. */ } } messageRef.current(message); } catch { /* Ignore malformed messages. */ }
       });
       ws.addEventListener('error', () => ws.close());
-      ws.addEventListener('close', () => { if (!stopped) { socket.current = null; disconnectRef.current(); retry(); } });
+      ws.addEventListener('close', event => { if (!stopped) { socket.current = null; disconnectRef.current(); if (event.code === 4001) setStatus('replaced'); else retry(); } });
     };
     const retry = () => {
       setStatus('disconnected');

@@ -55,3 +55,11 @@ it('maps phone touch coordinates to the court and clamps at both edges', () => {
   expect(paddleFromPointer(200, 100, 200)).toBe(160);
   expect(paddleFromPointer(300, 100, 200)).toBe(320);
 });
+
+it('does not reconnect when the socket is replaced', () => {
+  renderHook(() => useRoomConnection('abc12345', vi.fn(), vi.fn()));
+  act(() => FakeSocket.instances[0].open());
+  act(() => FakeSocket.instances[0].dispatchEvent(new CloseEvent('close', { code: 4001 })));
+  act(() => vi.advanceTimersByTime(30000));
+  expect(FakeSocket.instances).toHaveLength(1);
+});

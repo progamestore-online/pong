@@ -8,11 +8,11 @@ const W = 600, H = 400, PADDLE_H = 80, PADDLE_W = 12, BALL_R = 8, PADDLE_SPEED =
 const WIN_SCORE = 11;
 type Role = 'p1' | 'p2' | 'spectator';
 type ServerMsg =
-  | { type: 'reset' }
-  | { type: 'welcome'; peerId: string; peers: string[]; role: Role }
+  | { type: 'reset'; matchId: number }
+  | { type: 'welcome'; matchId: number; peerId: string; peers: string[]; role: Role }
   | { type: 'peer_joined' | 'peer_left'; peerId: string; role: Role; replacedPeerId?: string }
-  | { type: 'update'; from: string; role: Role; paddleY?: number; ball?: { x: number; y: number }; scores?: [number, number]; winner?: string };
-type ClientMsg = { type: 'play_again' } | { type: 'update'; paddleY?: number; ball?: { x: number; y: number }; scores?: [number, number]; winner?: string };
+  | { type: 'update'; matchId: number; from: string; role: Role; paddleY?: number; ball?: { x: number; y: number }; scores?: [number, number]; winner?: string };
+type ClientMsg = { type: 'play_again' } | { type: 'update'; matchId: number; paddleY?: number; ball?: { x: number; y: number }; scores?: [number, number]; winner?: string };
 export const paddleFromPointer = (y: number, top: number, height: number) => Math.max(0, Math.min(H - PADDLE_H, (y - top) / height * H - PADDLE_H / 2));
 
 export default function App() {
@@ -27,13 +27,15 @@ export default function App() {
   const role = useRef<Role>('spectator');
   const peersRef = useRef<string[]>([]);
   const hasPlayed = useRef(false);
+  const matchId = useRef<number | null>(null);
   const stateRef = useRef({ myPaddle: 160, opPaddle: 160, ball: { x: 300, y: 200 }, ballV: { x: 4, y: 3 }, scores: [0, 0] as [number, number], isP1: false, keysDown: new Set<string>(), winner: '' });
+  const resetState = () => { const s = stateRef.current; s.ball = { x: 300, y: 200 }; s.ballV = { x: 4, y: 3 }; s.scores = [0, 0]; s.winner = ''; setFinished(false); };
   const updatePeers = (list: string[]) => { if (list.length === 2) hasPlayed.current = true; peersRef.current = list; setPeers(list); stateRef.current.isP1 = role.current === 'p1'; };
   const room = useRoomConnection<ServerMsg, ClientMsg>(roomId, msg => {
-    if (msg.type === 'welcome') { self.current = msg.peerId; role.current = msg.role; setPlayerRole(msg.role); updatePeers(msg.peers); }
+    if (msg.type === 'welcome') { if (matchId.current !== null && matchId.current !== msg.matchId) resetState(); matchId.current = msg.matchId; self.current = msg.peerId; role.current = msg.role; setPlayerRole(msg.role); updatePeers(msg.peers); }
     else if (msg.type === 'peer_joined' && msg.role !== 'spectator') updatePeers([...peersRef.current.filter(id => id !== msg.peerId && id !== msg.replacedPeerId), msg.peerId]);
     else if (msg.type === 'peer_left' && msg.role !== 'spectator') updatePeers(peersRef.current.filter(id => id !== msg.peerId));
-    else if (msg.type === 'reset') { const s = stateRef.current; s.ball = { x: 300, y: 200 }; s.ballV = { x: 4, y: 3 }; s.scores = [0, 0]; s.winner = ''; setFinished(false); }
+    else if (msg.type === 'reset') { matchId.current = msg.matchId; resetState(); }
     else if (msg.type === 'update') {
       const s = stateRef.current;
       if (msg.paddleY !== undefined && msg.role !== role.current) { if (role.current === 'spectator') { if (msg.role === 'p1') s.opPaddle = msg.paddleY; else s.myPaddle = msg.paddleY; } else s.opPaddle = msg.paddleY; }
@@ -69,7 +71,7 @@ export default function App() {
       }
       if (++sendTimer >= 3 && role.current !== 'spectator') {
         sendTimer = 0;
-        const msg: ClientMsg = { type: 'update', paddleY: s.myPaddle };
+        const msg: ClientMsg = { type: 'update', matchId: matchId.current ?? 0, paddleY: s.myPaddle };
         if (s.isP1) { msg.ball = s.ball; msg.scores = s.scores; if (s.winner) msg.winner = s.winner; }
         send(msg);
       }

@@ -23,6 +23,7 @@ export class RoomDO extends DurableObject {
   seats: Record<string, { hash: string; disconnectedAt: number | null }> = {};
   joining: Promise<void> = Promise.resolve();
   match: Record<string, unknown> | undefined;
+  matchId = 0;
   ready: Promise<void>;
   writes: Promise<void> = Promise.resolve();
 
@@ -30,17 +31,18 @@ export class RoomDO extends DurableObject {
     super(ctx, env);
     ctx = this.ctx;
     this.ready = ctx.blockConcurrencyWhile(async () => {
-      const saved = await ctx.storage.get<{ seats: typeof this.seats; match?: Record<string, unknown> }>('room');
+      const saved = await ctx.storage.get<{ seats: typeof this.seats; match?: Record<string, unknown>; matchId?: number }>('room');
       if (saved) {
         this.seats = saved.seats;
         for (const seat of Object.values(this.seats)) if (seat.disconnectedAt === null) seat.disconnectedAt = Date.now();
         this.match = saved.match;
-        await ctx.storage.put('room', { seats: this.seats, match: this.match });
+        this.matchId = saved.matchId ?? 0;
+        await ctx.storage.put('room', { seats: this.seats, match: this.match, matchId: this.matchId });
       }
     });
   }
   persist(): void {
-    const snapshot = structuredClone({ seats: this.seats, match: this.match && { type: 'update', role: 'p1', scores: this.match.scores, winner: this.match.winner } });
+    const snapshot = structuredClone({ seats: this.seats, matchId: this.matchId, match: this.match && { type: 'update', role: 'p1', scores: this.match.scores, winner: this.match.winner } });
     this.writes = this.writes.then(() => this.ctx.storage.put('room', snapshot));
   }
 
@@ -67,11 +69,12 @@ export class RoomDO extends DurableObject {
         return;
       }
       const peer = this.peers.find(p => p.ws === server);
-      if (peer && peer.role !== 'spectator' && msg.type === 'play_again') { this.resetMatch(); return; }
+      if (peer && peer.role !== 'spectator' && msg.type === 'play_again') { if (this.match?.winner) this.resetMatch(); return; }
       if (peer && peer.role !== 'spectator' && msg.type === 'update') {
+        if (peer.role === 'p1' && (msg.matchId ?? 0) !== this.matchId) return;
         const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
         const ball = msg.ball as Record<string, unknown> | null;
-        const update = { type: 'update', from: peer.id, role: peer.role,
+        const update = { type: 'update', from: peer.id, role: peer.role, matchId: this.matchId,
           ...(finite(msg.paddleY) && msg.paddleY >= 0 && msg.paddleY <= 320 ? { paddleY: msg.paddleY } : {}),
           ...(peer.role === 'p1' && ball && typeof ball === 'object' && finite(ball.x) && finite(ball.y) ? { ball: { x: ball.x, y: ball.y } } : {}),
           ...(peer.role === 'p1' && Array.isArray(msg.scores) && msg.scores.length === 2 && msg.scores.every(v => Number.isInteger(v) && v >= 0 && v <= 11) ? { scores: msg.scores } : {}),
@@ -111,15 +114,16 @@ export class RoomDO extends DurableObject {
     if (isClosed()) return;
     const peerId = `p${this.nextPeerId++}`;
     this.peers.push({ ws, id: peerId, role });
-    this.send(ws, { type: 'welcome', peerId, role, peers: this.peers.filter(p => p.role !== 'spectator').map(p => p.id), ...(seatToken ? { seatToken } : {}) });
-    if (this.match) this.send(ws, this.match);
+    this.send(ws, { type: 'welcome', matchId: this.matchId, peerId, role, peers: this.peers.filter(p => p.role !== 'spectator').map(p => p.id), ...(seatToken ? { seatToken } : {}) });
+    if (this.match) this.send(ws, { ...this.match, matchId: this.matchId });
     this.broadcast({ type: 'peer_joined', peerId, role, ...(replacedPeerId ? { replacedPeerId } : {}) }, ws);
   }
 
   resetMatch(): void {
+    this.matchId++;
     this.match = { type: 'update', role: 'p1', ball: { x: 300, y: 200 }, scores: [0, 0] };
     this.persist();
-    this.broadcast({ type: 'reset' });
+    this.broadcast({ type: 'reset', matchId: this.matchId });
   }
 
   removePeer(ws: WebSocket): void {

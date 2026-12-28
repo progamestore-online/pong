@@ -131,3 +131,27 @@ it('seats legacy clients and recovers after a join failure', async () => {
   const legacy = pairs.at(-1)!;
   await vi.waitFor(() => expect(legacy[0].messages).toContainEqual(expect.objectContaining({ type: 'welcome', role: 'p1' })), { timeout: 1500 });
 });
+
+it('rejects stale updates after a rematch and ignores rematch requests before a winner', async () => {
+  vi.stubGlobal('WebSocketPair', Pair);
+  const NativeResponse = Response;
+  vi.stubGlobal('Response', class extends NativeResponse { constructor(body: BodyInit | null, init: ResponseInit) { super(body, { ...init, status: 200 }); } });
+  const room = new RoomDO(); const a = await connect(room), b = await connect(room), c = await connect(room);
+  const matchId = a[0].messages.find(m => m.type === 'welcome').matchId;
+  expect(matchId).toEqual(expect.any(Number));
+  a[1].message({ type: 'update', matchId, scores: [3, 2] });
+  b[1].message({ type: 'play_again' });
+  expect(b[0].messages.filter(m => m.type === 'reset')).toHaveLength(0);
+  expect(room.match).toEqual(expect.objectContaining({ scores: [3, 2] }));
+  a[1].message({ type: 'update', matchId, scores: [11, 2], winner: 'P1' });
+  b[1].message({ type: 'play_again' });
+  const reset = b[0].messages.find(m => m.type === 'reset');
+  expect(reset.matchId).toBe(matchId + 1);
+  const count = c[0].messages.length;
+  a[1].message({ type: 'update', matchId, scores: [11, 2], winner: 'P1' });
+  expect(c[0].messages).toHaveLength(count);
+  expect(room.match).toEqual(expect.objectContaining({ scores: [0, 0] }));
+  expect(room.match).not.toHaveProperty('winner');
+  a[1].message({ type: 'update', matchId: reset.matchId, scores: [0, 0], ball: { x: 300, y: 200 } });
+  expect(c[0].messages.at(-1)).toEqual(expect.objectContaining({ type: 'update', matchId: reset.matchId, scores: [0, 0] }));
+});

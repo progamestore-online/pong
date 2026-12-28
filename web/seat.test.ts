@@ -116,3 +116,18 @@ it('drops invalid game values while relaying valid fields', async () => {
   a[1].message({ type: 'update', paddleY: 320, ball: { x: -1, y: 2 }, scores: [11, 0], winner: 'P1' });
   expect(b[0].messages.at(-1)).toEqual(expect.objectContaining({ paddleY: 320, ball: { x: -1, y: 2 }, scores: [11, 0], winner: 'P1' }));
 });
+
+it('seats legacy clients and recovers after a join failure', async () => {
+  vi.stubGlobal('WebSocketPair', Pair);
+  const NativeResponse = Response;
+  vi.stubGlobal('Response', class extends NativeResponse { constructor(body: BodyInit | null, init: ResponseInit) { super(body, { ...init, status: 200 }); } });
+  const room = new RoomDO();
+  const original = room.join.bind(room);
+  vi.spyOn(room, 'join').mockRejectedValueOnce(new Error('join failed')).mockImplementation(original);
+  await room.fetch(new Request('https://example.com/', { headers: { Upgrade: 'websocket' } }));
+  const failed = pairs.at(-1)!; const close = vi.spyOn(failed[1], 'close'); failed[1].message({ type: 'join' });
+  await vi.waitFor(() => expect(close).toHaveBeenCalled());
+  await room.fetch(new Request('https://example.com/', { headers: { Upgrade: 'websocket' } }));
+  const legacy = pairs.at(-1)!;
+  await vi.waitFor(() => expect(legacy[0].messages).toContainEqual(expect.objectContaining({ type: 'welcome', role: 'p1' })), { timeout: 1500 });
+});

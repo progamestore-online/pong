@@ -51,13 +51,19 @@ export class RoomDO extends DurableObject {
     const [client, server] = pair;
     server.accept();
     let joined = false, closed = false;
+    const enqueueJoin = (token?: string) => {
+      if (joined || closed) return;
+      joined = true;
+      clearTimeout(legacyTimer);
+      this.joining = this.joining.then(async () => { if (!closed) await this.join(server, token, () => closed); }).catch(() => { try { server.close(1011, 'join failed'); } catch { /* closed */ } });
+    };
+    const legacyTimer = setTimeout(() => enqueueJoin(), 500);
     server.addEventListener('message', e => {
       let msg: Record<string, unknown>;
       try { msg = JSON.parse(e.data as string); } catch { return; }
       if (!joined) {
         if (msg.type !== 'join') return;
-        joined = true;
-        this.joining = this.joining.then(async () => { if (!closed) await this.join(server, typeof msg.seatToken === 'string' ? msg.seatToken : undefined, () => closed); });
+        enqueueJoin(typeof msg.seatToken === 'string' ? msg.seatToken : undefined);
         return;
       }
       const peer = this.peers.find(p => p.ws === server);
@@ -78,7 +84,7 @@ export class RoomDO extends DurableObject {
         this.broadcast(update, server);
       }
     });
-    const remove = () => { closed = true; this.removePeer(server); };
+    const remove = () => { closed = true; clearTimeout(legacyTimer); this.removePeer(server); };
     server.addEventListener('close', remove);
     server.addEventListener('error', remove);
     return new Response(null, { status: 101, webSocket: client });
